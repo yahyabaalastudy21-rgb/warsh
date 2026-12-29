@@ -50,19 +50,24 @@ function fbank(x) {
 
 async function init() {
   initFbank();
-  const base = new URL('../model/', import.meta.url), info = await (await fetch(new URL('info.json', base))).json();
-  const total = info.model.bytes + info.wasm.bytes; let got = 0;
-  const join = async ({ bytes, parts }) => {
-    const buf = new Uint8Array(bytes); let at = 0;
-    for (const p of parts) {
-      const r = await fetch(new URL(p, base)); if (!r.ok) throw new Error('model ' + r.status);
-      const rd = r.body.getReader();
-      for (;;) { const { done, value } = await rd.read(); if (done) break; buf.set(value, at); at += value.length; got += value.length; postMessage({ type: 'progress', value: got / total }); }
+  const base = new URL('../model/', import.meta.url), info = await (await fetch(new URL('parts.json', base))).json();
+  const total = info.model.gz + info.wasm.gz; let got = 0;
+  const part = async p => { // a dropped connection costs one part, not the whole download
+    for (let k = 1; ; k++) {
+      let mine = 0; try {
+        const r = await fetch(new URL(p, base)); if (!r.ok) throw new Error('model ' + r.status);
+        const rd = r.body.getReader(), l = [];
+        for (;;) { const { done, value } = await rd.read(); if (done) return new Blob(l); l.push(value); mine += value.length; got += value.length; postMessage({ type: 'progress', value: got / total }); }
+      } catch (e) { got -= mine; if (k === 4) throw e; await new Promise(r => setTimeout(r, 1500 * k)); }
     }
+  };
+  const join = async ({ bytes, parts }) => {
+    const rd = new Blob(await Promise.all(parts.map(part))).stream().pipeThrough(new DecompressionStream('gzip')).getReader(), buf = new Uint8Array(bytes); let at = 0;
+    for (;;) { const { done, value } = await rd.read(); if (done) break; buf.set(value, at); at += value.length; }
     if (at !== bytes) throw new Error('model incomplete');
     return buf;
   };
-  const wasm = await join(info.wasm), buf = await join(info.model);
+  const [wasm, buf] = await Promise.all([join(info.wasm), join(info.model)]);
   tokens = (await (await fetch(new URL('tokens.txt', base))).text()).trim().split('\n').map(l => l.trim().split(' ')[0]);
   ort.env.wasm.wasmBinary = wasm.buffer;
   ort.env.wasm.numThreads = 1;

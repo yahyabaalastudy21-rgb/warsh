@@ -53,8 +53,10 @@ function mushaf(keep) {
   const p = S.page, y = view.scrollTop;
   view.innerHTML = `<div class="top"><button class="where" id="idx" aria-label="الفهرس والبحث"><b>${esc(pageSura(p))}</b><small>صفحة ${ar(p)} · جزء ${ar(juzOf(p))}</small></button>
   <button class="icon" id="find" aria-label="بحث">${ic('search')}</button><button class="icon" id="mk" aria-pressed="${S.marks.includes(p)}" aria-label="علامة على الصفحة">${ic('mark')}</button><button class="icon" id="set" aria-label="الإعدادات">${ic('gear')}</button></div>
+  ${offerInstall() ? `<div class="inst"><span>ضع «ورش» بين تطبيقات هاتفك، ويعمل دون إنترنت.</span><button class="btn" id="ins">ثبّت التطبيق</button><button class="icon" id="noins" aria-label="إخفاء">${ic('close')}</button></div>` : ''}
   <article class="page" lang="ar" style="--size:${S.size}">${pageHtml(p)}</article>
   <div class="turn"><button class="icon" id="pv" aria-label="الصفحة السابقة" ${p === 1 ? 'disabled' : ''}>${ic('prev')}</button><span>${ar(p)}</span><button class="icon" id="nx" aria-label="الصفحة التالية" ${p === 604 ? 'disabled' : ''}>${ic('next')}</button></div>`;
+  if ($('#ins')) { $('#ins').onclick = install; $('#noins').onclick = () => { S.noInstall = 1; save(); mushaf(true); toast('تجد التثبيت في الإعدادات متى أردت'); }; }
   $('#idx').onclick = () => indexSheet(); $('#find').onclick = searchSheet; $('#set').onclick = settings; $('#pv').onclick = () => turn(-1); $('#nx').onclick = () => turn(1);
   $('#mk').onclick = () => { const k = S.marks.indexOf(p); k < 0 ? S.marks.push(p) : S.marks.splice(k, 1); save(); toast(k < 0 ? 'وُضعت علامة على الصفحة' : 'أزيلت العلامة'); mushaf(true); };
   view.scrollTop = keep ? y : 0;
@@ -109,8 +111,32 @@ function searchSheet() {
 const micError = e => toast(e?.name === 'NotAllowedError' ? 'اسمح للتطبيق باستخدام الميكروفون من إعدادات المتصفح.' : e?.name === 'NotFoundError' ? 'لا يوجد ميكروفون متصل بهذا الجهاز.' : 'تعذر تشغيل الميكروفون. أغلق التطبيقات التي تستعمله ثم أعد المحاولة.');
 async function ready() {
   if (!navigator.mediaDevices?.getUserMedia) { toast('الميكروفون يحتاج إلى فتح التطبيق من رابط آمن (https).'); return false; }
-  const m = $('#toast'); ears.onprogress = v => { m.innerHTML = `<div>تجهيز التعرف على التلاوة، مرة واحدة: ${ar(Math.round(v * 100))}٪</div>`; };
-  try { await ears.load(); m.innerHTML = ''; return true; } catch (e) { console.error(e); toast('لم يكتمل تحميل ملف التعرف على التلاوة. تحقق من الاتصال ثم أعد المحاولة.'); return false; }
+  const t = Date.now(); if (prep !== null) { toast('التجهيز جارٍ. يمكنك القراءة إلى أن يكتمل.'); return false; }
+  if (!await prepare()) { toast('لم يكتمل التحميل. تحقق من الاتصال ثم اضغط مرة أخرى، وسيُستعمل ما حُمّل من قبل.'); return false; }
+  if (Date.now() - t > 4000) { toast('اكتمل التجهيز. اضغط «اتلُ» وابدأ.'); return false; } // phones open the microphone only right after a tap
+  return true;
+}
+let prep = null; // share of the speech files already here, while they are being fetched
+const prepText = () => prep < 1 ? `التجهيز ${ar(Math.round(prep * 100))}٪` : 'لحظة…';
+async function prepare() {
+  prep = 0; ears.onprogress = v => { prep = v; const e = bar.querySelector('[data-prep]'); if (e) { e.querySelector('b').textContent = prepText(); e.querySelector('i').style.width = v * 100 + '%'; } }; tools();
+  try { const sw = navigator.serviceWorker; if (sw && !sw.controller) await Promise.race([new Promise(r => sw.addEventListener('controllerchange', r, { once: true })), new Promise(r => setTimeout(r, 3000))]); await ears.load(); return true; }
+  catch (e) { console.error(e); return false; } finally { prep = null; if (!ses) tools(); }
+}
+
+// ---------- installing on the phone ----------
+let askInstall = null; const ua = navigator.userAgent, IOS = /iPhone|iPad|iPod/.test(ua) || navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1;
+const INAPP = /FBAN|FBAV|Instagram|; wv\)|musical_ly|TikTok|Snapchat|Line\//.test(ua), installed = () => navigator.standalone || matchMedia('(display-mode:standalone)').matches;
+addEventListener('beforeinstallprompt', e => { e.preventDefault(); askInstall = e; if (tab === 'mushaf' && Q.words.length && !ses) mushaf(true); });
+addEventListener('appinstalled', () => { askInstall = null; toast('ثُبّت التطبيق. ستجد أيقونة «ورش» بين تطبيقاتك.'); if (tab === 'mushaf') mushaf(true); });
+const offerInstall = () => !ses && !installed() && !S.noInstall && (askInstall || IOS || /Android/.test(ua));
+async function install() {
+  if (askInstall) { const p = askInstall; askInstall = null; p.prompt(); await p.userChoice; return mushaf(true); }
+  const link = location.origin + location.pathname, li = a => `<ol class="steps">${a.map(x => `<li>${x}</li>`).join('')}</ol>`;
+  const body = INAPP ? `<p>هذا متصفح داخل تطبيق آخر، ولا يمكن التثبيت منه. افتح الرابط في ${IOS ? 'Safari' : 'Chrome'}:</p>${IOS ? '' : `<a class="btn wide" href="intent://${location.host}${location.pathname}#Intent;scheme=https;package=com.android.chrome;end">افتح في Chrome</a>`}`
+    : IOS ? li([/CriOS|FxiOS|EdgiOS/.test(ua) ? 'افتح الرابط في Safari.' : 'اضغط زر المشاركة في شريط Safari: مربع يخرج منه سهم إلى أعلى.', 'انزل في القائمة واختر «إضافة إلى الشاشة الرئيسية».', 'اضغط «إضافة». ستظهر أيقونة «ورش» بين تطبيقاتك.'])
+      : li(['افتح هذا الرابط في Chrome.', 'اضغط النقاط الثلاث ⋮ في أعلى الشاشة.', 'اختر «إضافة إلى الشاشة الرئيسية» ثم «تثبيت».']);
+  open('تثبيت التطبيق', `${body}<div class="btns"><button class="btn2" data-c>انسخ الرابط</button></div>`, b => b.querySelector('[data-c]').onclick = async () => { try { await navigator.clipboard.writeText(link); toast('نُسخ الرابط'); } catch { prompt('الرابط', link); } });
 }
 async function start({ from, to, hidden = hide, test, source }) {
   if (ses) return; player.stop(); from ??= Q.pageStart[S.page]; to ??= Q.words.length - 1;
@@ -200,7 +226,7 @@ function tools() {
   if (tab !== 'mushaf') { bar.innerHTML = ''; return; }
   if (ses) { bar.innerHTML = `<div class="live-row"><div class="meter" aria-hidden="true"><i></i></div><div class="msg" aria-live="polite"></div><button class="mic on">${ic('stop')} أنهِ</button></div>`; bar.querySelector('.mic').onclick = finish; return sesMsg(); }
   if (player.playing) { bar.innerHTML = `<div class="live-row"><button class="btn2 icon" data-t aria-label="${player.paused ? 'متابعة' : 'إيقاف مؤقت'}">${ic(player.paused ? 'play' : 'pause')}</button><div class="msg">${playAy >= 0 ? esc(ref(Q.ayat[playAy])) : 'جارٍ التحميل…'}<small>${RECITERS.find(r => r[0] === player.read)?.[1] || ''}</small></div><button class="btn2 icon" data-s aria-label="إيقاف">${ic('stop')}</button></div>`; bar.querySelector('[data-t]').onclick = () => player.toggle(); bar.querySelector('[data-s]').onclick = () => player.stop(); return; }
-  bar.innerHTML = `<div class="tools"><button class="side" id="hd" aria-pressed="${hide}">${ic(hide ? 'eyeoff' : 'eye')}${hide ? 'مخفي' : 'إخفاء'}</button><button class="mic" id="mc">${ic('mic')} اتلُ</button><button class="side" id="pl">${ic('play')}استماع</button></div>`;
+  bar.innerHTML = `${prep === null ? '' : `<div class="prep" data-prep role="status"><b>${prepText()}</b><small>مرة واحدة فقط، نحو ${ar(33)} ميغابايت. أبقِ التطبيق مفتوحًا.</small><div class="track"><i style="width:${prep * 100}%"></i></div></div>`}<div class="tools"><button class="side" id="hd" aria-pressed="${hide}">${ic(hide ? 'eyeoff' : 'eye')}${hide ? 'مخفي' : 'إخفاء'}</button><button class="mic" id="mc">${ic('mic')} اتلُ</button><button class="side" id="pl">${ic('play')}استماع</button></div>`;
   $('#hd').onclick = () => { hide = !hide; peek.clear(); mushaf(true); tools(); if (hide) toast('اضغط كلمة لكشفها، أو اتلُ لتظهر الكلمات'); }; $('#mc').onclick = () => start({}); $('#pl').onclick = playSheet;
 }
 
@@ -265,9 +291,9 @@ function settings() {
   const o = (l, c) => l.map(([v, n]) => `<option value="${v}" ${v == c ? 'selected' : ''}>${n}</option>`).join('');
   open('الإعدادات', `<label class="field"><span>حجم الخط</span><input id="z" type="range" min="0.8" max="1.4" step="0.05" value="${S.size}"></label><label class="field"><span>المظهر</span><select id="th">${o([['auto', 'حسب الجهاز'], ['light', 'فاتح'], ['dark', 'داكن']], S.theme)}</select></label><label class="field"><span>دقة التنبيه على الأخطاء</span><select id="st">${o([[0.26, 'دقيق'], [0.34, 'متوسط'], [0.5, 'متساهل']], S.strict)}</select></label><label class="field"><span>القارئ</span><select id="rc">${o(RECITERS, S.reciter)}</select></label>
   <div class="btns"><button class="btn2" id="ex">احفظ نسخة من بياناتي</button><button class="btn2" id="im">استرجع نسخة</button></div><input type="file" id="fi" accept=".json,application/json" hidden>
-  <section><h2>التثبيت على الهاتف</h2><p>آيفون: افتح الرابط في Safari، ثم «مشاركة»، ثم «إضافة إلى الشاشة الرئيسية». أندرويد: افتحه في Chrome، ثم القائمة، ثم «تثبيت التطبيق».</p></section>
+  <section><h2>التثبيت على الهاتف</h2>${installed() ? '<p>التطبيق مثبت على هذا الجهاز.</p>' : '<button class="btn2" id="in2">ثبّت التطبيق</button>'}</section>
   <section><h2>عن التطبيق</h2><p>النص برواية ورش عن نافع بالعدّ المدني، من بيانات منسوبة إلى مجمع الملك فهد لطباعة المصحف الشريف. التلاوات تُبث من mp3quran.net. التعرف على التلاوة يعمل على جهازك بنموذج quran-asr-small، ولا يُرسل صوتك إلى أي مكان.</p><p class="soft">التنبيه يخص الكلمات فقط. الحركات وأحكام طريق الأزرق تُؤخذ من شيخ متقن.</p></section>`, b => {
-    const f = i => b.querySelector('#' + i); f('z').oninput = e => { S.size = +e.target.value; save(); $('.page')?.style.setProperty('--size', S.size); }; f('th').onchange = e => { S.theme = e.target.value; save(); theme(); }; f('st').onchange = e => { S.strict = +e.target.value; save(); }; f('rc').onchange = e => { S.reciter = +e.target.value; save(); };
+    const f = i => b.querySelector('#' + i); if (f('in2')) f('in2').onclick = () => { close(); install(); }; f('z').oninput = e => { S.size = +e.target.value; save(); $('.page')?.style.setProperty('--size', S.size); }; f('th').onchange = e => { S.theme = e.target.value; save(); theme(); }; f('st').onchange = e => { S.strict = +e.target.value; save(); }; f('rc').onchange = e => { S.reciter = +e.target.value; save(); };
     f('ex').onclick = () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([exportData()], { type: 'application/json' })); a.download = `warsh-${day()}.json`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); }; f('im').onclick = () => f('fi').click();
     f('fi').onchange = async e => { try { const t = await e.target.files[0].text(); if (!confirm('ستحل النسخة محل بياناتك الحالية في هذا الجهاز. هل تتابع؟')) return; importData(t); close(); theme(); render(); toast('استُرجعت بياناتك'); } catch { toast('هذا الملف ليس نسخة من بيانات التطبيق.'); } };
   });
@@ -285,3 +311,5 @@ try { await loadQuran(); await Promise.race([document.fonts.load('24px Warsh', '
 if (location.hostname === 'localhost') window.APP = { start, finish, find, ears, Q, S, player, play, get ses() { return ses; }, get last() { return last; } };
 if ('serviceWorker' in navigator && (location.hostname !== 'localhost' || location.search.includes('sw'))) navigator.serviceWorker.register('sw.js').catch(console.error);
 navigator.storage?.persist?.();
+// on Wi-Fi the speech files come by themselves, so that the first recitation starts at once
+{ const c = navigator.connection; if (c && !c.saveData && (c.type === 'wifi' || c.type === 'ethernet')) setTimeout(() => { if (prep === null && !ears.ready) prepare(); }, 2500); }

@@ -49,7 +49,9 @@ export class Segmenter {
   }
   tick() {
     const dur = this.buf.length * FRAME / RATE;
-    if (!this.speaking || this.busy || this.since * FRAME < 0.5 * RATE || dur < 0.8) return;
+    // live words are a bonus: on a slow phone they come less often, so that listening never takes over the processor
+    const gap = dur >= this.long ? 0.5 : Math.max(0.5, this.ears.lastMs / 1000 * 1.5);
+    if (!this.speaking || this.busy || this.since * FRAME < gap * RATE || dur < 0.8) return;
     if (!this.live && dur < this.long) return;
     this.busy = true; this.since = 0; const gen = this.gen, n = this.buf.length;
     const p = this.pcm(this.buf);

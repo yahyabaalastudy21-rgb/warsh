@@ -1,5 +1,5 @@
 // Works offline after the first visit. Raise V when files in data/, model/ or vendor/ change.
-const V = 'warsh-3', SHELL = ['./', 'index.html', 'style.css', 'manifest.webmanifest', 'js/app.js', 'js/quran.js', 'js/tracker.js', 'js/listen.js', 'js/asr-worker.js', 'js/player.js', 'js/store.js', 'data/quran.json', 'data/warsh.woff2', 'icons/180.png', 'icons/192.png', 'icons/512.png', 'vendor/ort.wasm.bundle.min.mjs', 'model/files-3.json', 'model/tokens.txt'];
+const V = 'warsh-4', SHELL = ['./', 'index.html', 'style.css', 'manifest.webmanifest', 'js/app.js', 'js/quran.js', 'js/tracker.js', 'js/listen.js', 'js/asr-worker.js', 'js/player.js', 'js/store.js', 'data/quran.json', 'data/warsh.woff2', 'icons/180.png', 'icons/192.png', 'icons/512.png', 'vendor/ort.wasm.bundle.min.mjs', 'model/files-3.json', 'model/tokens.txt'];
 self.addEventListener('install', e => e.waitUntil(caches.open(V).then(c => c.addAll(SHELL.map(u => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(k => Promise.all(k.filter(x => x.startsWith('warsh-') && x !== V).map(x => caches.delete(x)))).then(() => self.clients.claim())));
 self.addEventListener('fetch', e => {

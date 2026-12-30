@@ -75,12 +75,8 @@ export async function judge(tracker, ears, chars, pcm) {
   const h0 = text(chars), a = tracker.examine(h0), tail = tracker.tail; tracker.tail = pcm.slice(-4 * RATE);
   if (!tracker.suspicious(a)) return tracker.commit([a], h0);
   const pad = new Float32Array(pcm.length + 16000); pad.set(pcm, 8000);
-  const hs = [text(await ears.decode(pad))], dur = pcm.length / RATE;
-  if (tail) { // words can be lost where two stretches meet: hear the join as one piece
-    const head = pcm.slice(0, 6 * RATE), j = new Float32Array(tail.length + head.length); j.set(tail); j.set(head, tail.length);
-    const rest = pcm.length > head.length + 4000 ? ' ' + text(await ears.decode(pcm.slice(Math.floor(quiet(pcm, 5, 6) * RATE)))) : '';
-    hs.push(text(await ears.decode(j)) + rest);
-  }
+  const all = [a], dur = pcm.length / RATE, enough = h => { all.push(tracker.examine(h)); return tracker.settled(all); };
+  if (enough(text(await ears.decode(pad)))) return tracker.commit(all, h0);
   if (dur > 4) for (const size of dur > 8 ? [5, 7] : [dur / 2]) {
     let s = 0, out = [];
     while (s < dur - 0.3) {
@@ -88,9 +84,14 @@ export async function judge(tracker, ears, chars, pcm) {
       if (dur - e < 1.5) e = dur; else e = quiet(pcm, e - 1, e + 1);
       out.push(text(await ears.decode(pcm.slice(Math.floor(s * RATE), Math.floor(e * RATE))))); s = e;
     }
-    hs.push(out.join(' '));
+    if (enough(out.join(' '))) return tracker.commit(all, h0);
   }
-  return tracker.commit([a, ...hs.map(h => tracker.examine(h))], h0);
+  if (tail) { // words can be lost where two stretches meet: hear the join as one piece
+    const head = pcm.slice(0, 6 * RATE), j = new Float32Array(tail.length + head.length); j.set(tail); j.set(head, tail.length);
+    const rest = pcm.length > head.length + 4000 ? ' ' + text(await ears.decode(pcm.slice(Math.floor(quiet(pcm, 5, 6) * RATE)))) : '';
+    enough(text(await ears.decode(j)) + rest);
+  }
+  return tracker.commit(all, h0);
 }
 function quiet(x, a, b) {
   let m = Infinity, at = a;

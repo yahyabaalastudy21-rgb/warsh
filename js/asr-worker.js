@@ -50,15 +50,24 @@ function fbank(x) {
 
 async function init() {
   initFbank();
-  const base = new URL('../model/', import.meta.url), info = await (await fetch(new URL('parts.json', base))).json();
+  const base = new URL('../model/', import.meta.url), info = await (await fetch(new URL('files-3.json', base))).json();
   const total = info.model.gz + info.wasm.gz; let got = 0;
-  const part = async p => { // a dropped connection costs one part, not the whole download
+  // Parts are kept in a cache of their own, which app updates never clear. The CDN serves the same public repository
+  // much faster than GitHub Pages; every part must match its fingerprint, otherwise the app's own site is used.
+  const store = await caches.open('speech-1').catch(() => null);
+  const good = async (b, sum) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', b))].map(x => x.toString(16).padStart(2, '0')).join('') === sum;
+  const part = async ([p, size, sum]) => {
+    const own = new URL(p, base).href, old = await caches.match(own).catch(() => null);
+    if (old) { const b = await old.arrayBuffer(); if (await good(b, sum)) { got += size; postMessage({ type: 'progress', value: got / total }); await store?.put(own, new Response(b)).catch(() => { }); return b; } }
     for (let k = 1; ; k++) {
-      let mine = 0; try {
-        const r = await fetch(new URL(p, base)); if (!r.ok) throw new Error('model ' + r.status);
-        const rd = r.body.getReader(), l = [];
-        for (;;) { const { done, value } = await rd.read(); if (done) return new Blob(l); l.push(value); mine += value.length; got += value.length; postMessage({ type: 'progress', value: got / total }); }
-      } catch (e) { got -= mine; if (k === 4) throw e; await new Promise(r => setTimeout(r, 1500 * k)); }
+      let mine = 0; const stop = new AbortController(); let t; const alive = () => { clearTimeout(t); t = setTimeout(() => stop.abort(), 20000); };
+      try {
+        alive(); const r = await fetch(k % 2 ? info.cdn + p : own, { signal: stop.signal }); if (!r.ok) throw new Error('model ' + r.status);
+        const rd = r.body.getReader(), b = new Uint8Array(size);
+        for (;;) { const { done, value } = await rd.read(); if (done) break; alive(); b.set(value, mine); mine += value.length; got += value.length; postMessage({ type: 'progress', value: Math.min(1, got / total) }); }
+        if (!await good(b, sum)) throw new Error('model damaged');
+        await store?.put(own, new Response(b)).catch(() => { }); return b;
+      } catch (e) { got -= mine; if (k === 5) throw e; await new Promise(r => setTimeout(r, 700 * k)); } finally { clearTimeout(t); }
     }
   };
   const join = async ({ bytes, parts }) => {

@@ -97,6 +97,14 @@ export class Tracker {
     return false;
   }
 
+  // True once every word reached so far was heard well at least once: more hearings could not change the verdict.
+  settled(all) {
+    const good = all.filter(a => a.type === 'ok'); if (!good.length) return false;
+    const last = Math.max(...good.map(a => a.last));
+    for (let w = Math.min(this.pos, ...good.map(a => a.first)); w <= last; w++) if (!this.words[w].b && !good.some(a => { const r = this.row(a, w); return r.status === 'ok' && !r.extra; })) return false;
+    return true;
+  }
+
   // A word is reported only when no hearing of the same sound contains it.
   commit(all, heard = '') {
     const good = all.filter(a => a.type === 'ok'); if (!good.length) return all[0].type === 'none' ? all[0] : { type: 'unclear', heard };

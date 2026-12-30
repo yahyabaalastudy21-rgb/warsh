@@ -59,15 +59,24 @@ async function init() {
   const part = async ([p, size, sum]) => {
     const own = new URL(p, base).href, old = await caches.match(own).catch(() => null);
     if (old) { const b = await old.arrayBuffer(); if (await good(b, sum)) { got += size; postMessage({ type: 'progress', value: got / total }); await store?.put(own, new Response(b)).catch(() => { }); return b; } }
-    for (let k = 1; ; k++) {
-      let mine = 0; const stop = new AbortController(); let t; const alive = () => { clearTimeout(t); t = setTimeout(() => stop.abort(), 20000); };
+    // One route can crawl while the others are fast: a slow download goes on from the next place, keeping what has arrived
+    // (the last two can continue a file in the middle; the first cannot).
+    const from = [info.cdn + p, info.cdn.replace('//cdn.', '//fastly.') + p, own], b = new Uint8Array(size); let mine = 0;
+    const drop = () => { got -= mine; mine = 0; };
+    for (let k = 0, errors = 0; ; k++) {
+      const stop = new AbortController(), start = mine, t0 = performance.now(); let seen = t0, slow = false;
+      const watch = setInterval(() => {
+        const now = performance.now(), sec = (now - t0) / 1000, left = (size - mine) / Math.max(1, (mine - start) / sec);
+        if (now - seen > 15000 || k < 6 && sec > 5 && left > 8) { slow = true; stop.abort(); }
+      }, 1000);
       try {
-        alive(); const r = await fetch(k % 2 ? info.cdn + p : own, { signal: stop.signal }); if (!r.ok) throw new Error('model ' + r.status);
-        const rd = r.body.getReader(), b = new Uint8Array(size);
-        for (;;) { const { done, value } = await rd.read(); if (done) break; alive(); b.set(value, mine); mine += value.length; got += value.length; postMessage({ type: 'progress', value: Math.min(1, got / total) }); }
-        if (!await good(b, sum)) throw new Error('model damaged');
+        const r = await fetch(from[k ? 2 - k % 2 : 0], { signal: stop.signal, headers: mine ? { Range: `bytes=${mine}-` } : {} }); if (!r.ok) throw new Error('model ' + r.status);
+        if (mine && r.status !== 206) drop();
+        const rd = r.body.getReader();
+        for (;;) { const { done, value } = await rd.read(); if (done) break; seen = performance.now(); b.set(value, mine); mine += value.length; got += value.length; postMessage({ type: 'progress', value: Math.min(1, got / total) }); }
+        if (mine !== size || !await good(b, sum)) { drop(); throw new Error('model damaged'); }
         await store?.put(own, new Response(b)).catch(() => { }); return b;
-      } catch (e) { got -= mine; if (k === 5) throw e; await new Promise(r => setTimeout(r, 700 * k)); } finally { clearTimeout(t); }
+      } catch (e) { if (!slow) { if (++errors === 6) throw e; await new Promise(r => setTimeout(r, 700 * errors)); } else if (k > 30) throw e; } finally { clearInterval(watch); }
     }
   };
   const join = async ({ bytes, parts }) => {
